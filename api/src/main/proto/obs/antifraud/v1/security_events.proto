@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+package obs.antifraud.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option java_package = "ua.obs.antifraud.api.v1";
+option java_multiple_files = true;
+option java_outer_classname = "SecurityEventsProtocol";
+
+// Changes to how a customer authenticates or is reached, reported by the services that own them (FRAUD_EVENT_SOURCES).
+// Payment risk treats a first payment to a new beneficiary shortly after such a change as a takeover sign.
+service SecurityEventService {
+  // Idempotent per caller and event_id. Deliver through an outbox: events may arrive late, at most 30 days.
+  rpc RecordSecurityEvent(RecordSecurityEventRequest) returns (RecordSecurityEventResponse);
+}
+
+message RecordSecurityEventRequest {
+  // The producer's own UUIDv7 for this event.
+  string event_id = 1;
+  string user_id = 2;
+  SecurityEventType type = 3;
+  google.protobuf.Timestamp occurred_at = 4;
+  // CONTACT_CHANGED only, optional: the new phone, E.164 or Ukrainian national format. Only fingerprinted;
+  // a watchlisted number makes the service block the user automatically.
+  string new_phone = 5;
+}
+
+message RecordSecurityEventResponse {
+  // Set when this event made the service place an automatic block on the user.
+  string protection_block_id = 1;
+}
+
+enum SecurityEventType {
+  SECURITY_EVENT_TYPE_UNSPECIFIED = 0;
+  // A password was set or changed.
+  SECURITY_EVENT_TYPE_CREDENTIAL_SET = 1;
+  // A new second factor was enrolled.
+  SECURITY_EVENT_TYPE_SECOND_FACTOR_ENROLLED = 2;
+  // A contact phone or email changed.
+  SECURITY_EVENT_TYPE_CONTACT_CHANGED = 3;
+  // The bank restored a blocked identity.
+  SECURITY_EVENT_TYPE_IDENTITY_UNBLOCKED = 4;
+  // The bank blocked an identity.
+  SECURITY_EVENT_TYPE_IDENTITY_BLOCKED = 5;
+}

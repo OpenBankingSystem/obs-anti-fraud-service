@@ -1,0 +1,74 @@
+syntax = "proto3";
+
+package obs.antifraud.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option java_package = "ua.obs.antifraud.api.v1";
+option java_multiple_files = true;
+option java_outer_classname = "AuthenticationRiskProtocol";
+
+service AuthenticationRiskService {
+  rpc AssessAuthenticationRisk(AssessAuthenticationRiskRequest) returns (AssessAuthenticationRiskResponse);
+  // Reports what followed a decision. Idempotent per caller and key; deliver through an outbox, late is fine.
+  // Repeated correct passwords followed by failing second factors make the service block the account itself.
+  rpc ReportAuthenticationOutcome(ReportAuthenticationOutcomeRequest) returns (ReportAuthenticationOutcomeResponse);
+}
+
+message AssessAuthenticationRiskRequest {
+  string idempotency_key = 1;
+  string user_id = 2;
+  string authentication_attempt_id = 3;
+  google.protobuf.Timestamp attempted_at = 4;
+  // Derived by a trusted gateway from the connection, not arbitrary forwarding headers.
+  string client_ip = 5;
+  // Untrusted signals; never sufficient to grant access independently.
+  string device_reference = 6;
+  string user_agent = 7;
+  string client_application_id = 8;
+}
+
+message AssessAuthenticationRiskResponse {
+  string decision_id = 1;
+  string user_id = 2;
+  string authentication_attempt_id = 3;
+  AuthenticationRiskDecision decision = 4;
+  google.protobuf.Timestamp valid_until = 5;
+  // Required for STEP_UP. Auth combines it with its baseline MFA policy.
+  string required_assurance_policy = 6;
+  // Internal machine-readable code, never raw rule details or personal data.
+  string reason_code = 7;
+}
+
+enum AuthenticationRiskDecision {
+  AUTHENTICATION_RISK_DECISION_UNSPECIFIED = 0;
+  AUTHENTICATION_RISK_DECISION_ALLOW = 1;
+  AUTHENTICATION_RISK_DECISION_DENY = 2;
+  AUTHENTICATION_RISK_DECISION_STEP_UP = 3;
+}
+
+message ReportAuthenticationOutcomeRequest {
+  string idempotency_key = 1;
+  // The decision this outcome follows; it must have been issued to the same caller, user and attempt.
+  string decision_id = 2;
+  string user_id = 3;
+  string authentication_attempt_id = 4;
+  AuthenticationOutcome outcome = 5;
+  // When the caller observed the outcome; not before the decision, not in the future.
+  google.protobuf.Timestamp occurred_at = 6;
+}
+
+message ReportAuthenticationOutcomeResponse {
+  // Set when this report made the service place an automatic block on the user.
+  string protection_block_id = 1;
+}
+
+enum AuthenticationOutcome {
+  AUTHENTICATION_OUTCOME_UNSPECIFIED = 0;
+  // The second factor was verified and a session issued.
+  AUTHENTICATION_OUTCOME_SECOND_FACTOR_VERIFIED = 1;
+  // A wrong second-factor proof; the attempt may continue.
+  AUTHENTICATION_OUTCOME_SECOND_FACTOR_REJECTED = 2;
+  // Second-factor attempts exhausted; the attempt ended.
+  AUTHENTICATION_OUTCOME_SECOND_FACTOR_EXHAUSTED = 3;
+}

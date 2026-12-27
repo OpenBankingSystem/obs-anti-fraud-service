@@ -1,0 +1,115 @@
+spring:
+  kafka:
+    bootstrap-servers: ${OBS_AUDIT_KAFKA_BOOTSTRAP_SERVERS:kafka:9092}
+    properties:
+      ssl.protocol: TLSv1.3
+      ssl.enabled.protocols: TLSv1.3
+  application:
+    name: obs-anti-fraud-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${FRAUD_DB_URL}
+    username: ${FRAUD_DB_USERNAME}
+    password: ${FRAUD_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 10
+      connection-timeout: 3000
+  flyway:
+    schemas: anti_fraud
+    default-schema: anti_fraud
+  grpc:
+    server:
+      port: ${FRAUD_GRPC_PORT:9096}
+      max-inbound-message-size: 16KB
+      reflection:
+        enabled: false
+      ssl:
+        enabled: true
+        bundle: fraud-server
+        client-auth: REQUIRE
+  ssl:
+    bundle:
+      pem:
+        fraud-server:
+          options:
+            enabled-protocols: TLSv1.3
+          keystore:
+            certificate: ${FRAUD_TLS_CERTIFICATE}
+            private-key: ${FRAUD_TLS_PRIVATE_KEY}
+          truststore:
+            certificate: ${FRAUD_TLS_CA}
+server:
+  port: ${FRAUD_HTTP_PORT:8086}
+  shutdown: graceful
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db
+fraud:
+  access:
+    risk-callers: ${FRAUD_RISK_CALLERS:}
+    operators: ${FRAUD_OPERATORS:}
+    event-sources: ${FRAUD_EVENT_SOURCES:}
+    payment-callers: ${FRAUD_PAYMENT_CALLERS:}
+  identifiers:
+    # Base64, at least 32 bytes. Keys counterparty fingerprints; must stay stable.
+    key: ${FRAUD_IDENTIFIER_KEY}
+  protection:
+    failure-window: ${FRAUD_SECOND_FACTOR_FAILURE_WINDOW:24h}
+    failed-attempts: ${FRAUD_SECOND_FACTOR_FAILED_ATTEMPTS:3}
+    compromise-block: ${FRAUD_COMPROMISE_BLOCK_DURATION:24h}
+    contact-block: ${FRAUD_WATCHLISTED_CONTACT_BLOCK_DURATION:7d}
+    confirmed-fraud-block: ${FRAUD_CONFIRMED_FRAUD_BLOCK_DURATION:90d}
+  payment-policy:
+    lookback: ${FRAUD_PAYMENT_LOOKBACK:180d}
+    security-change-window: ${FRAUD_PAYMENT_SECURITY_CHANGE_WINDOW:72h}
+    risky-login-window: ${FRAUD_PAYMENT_RISKY_LOGIN_WINDOW:12h}
+    amount-multiplier: ${FRAUD_PAYMENT_AMOUNT_MULTIPLIER:5}
+    minimum-history: ${FRAUD_PAYMENT_MINIMUM_HISTORY:5}
+    fan-out-window: ${FRAUD_PAYMENT_FAN_OUT_WINDOW:24h}
+    fan-out-hold: ${FRAUD_PAYMENT_FAN_OUT_HOLD:5}
+    fan-out-deny: ${FRAUD_PAYMENT_FAN_OUT_DENY:20}
+    review-deadline: ${FRAUD_PAYMENT_REVIEW_DEADLINE:24h}
+    shadow-rules: ${FRAUD_PAYMENT_SHADOW_RULES:}
+  policy:
+    blocked-networks: ${FRAUD_BLOCKED_CIDRS:}
+    window: ${FRAUD_WINDOW:10m}
+    decision-lifetime: ${FRAUD_DECISION_LIFETIME:5m}
+    step-up-assurance-policy: ${FRAUD_STEP_UP_POLICY:customer-login-mfa-v1}
+    user-attempts:
+      step-up: ${FRAUD_USER_STEP_UP_THRESHOLD:3}
+      deny: ${FRAUD_USER_DENY_THRESHOLD:10}
+      shadow-step-up: ${FRAUD_SHADOW_USER_STEP_UP_THRESHOLD:}
+      shadow-deny: ${FRAUD_SHADOW_USER_DENY_THRESHOLD:}
+    network-attempts:
+      step-up: ${FRAUD_IP_STEP_UP_THRESHOLD:10}
+      deny: ${FRAUD_IP_DENY_THRESHOLD:50}
+      shadow-step-up: ${FRAUD_SHADOW_IP_STEP_UP_THRESHOLD:}
+      shadow-deny: ${FRAUD_SHADOW_IP_DENY_THRESHOLD:}
+    network-accounts:
+      step-up: ${FRAUD_NETWORK_ACCOUNT_STEP_UP_THRESHOLD:5}
+      deny: ${FRAUD_NETWORK_ACCOUNT_DENY_THRESHOLD:30}
+      shadow-step-up: ${FRAUD_SHADOW_NETWORK_ACCOUNT_STEP_UP_THRESHOLD:}
+      shadow-deny: ${FRAUD_SHADOW_NETWORK_ACCOUNT_DENY_THRESHOLD:}
+    # Shadow rules record what they would demand without affecting decisions.
+    shadow-rules: ${FRAUD_SHADOW_RULES:}
+    shadow-blocked-networks: ${FRAUD_SHADOW_BLOCKED_CIDRS:}
+
+obs:
+  audit:
+    schema: anti_fraud
+    relay-enabled: ${OBS_AUDIT_RELAY_ENABLED:true}
+    poll-interval-ms: ${OBS_AUDIT_POLL_INTERVAL_MS:1000}
+    batch-size: ${OBS_AUDIT_BATCH_SIZE:100}
+    publish-timeout-ms: ${OBS_AUDIT_PUBLISH_TIMEOUT_MS:10000}
