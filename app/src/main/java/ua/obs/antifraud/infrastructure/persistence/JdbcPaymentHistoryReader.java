@@ -4,6 +4,7 @@ import static ua.obs.antifraud.infrastructure.persistence.Rows.utc;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
+import ua.obs.antifraud.domain.payment.Money;
 import ua.obs.antifraud.domain.payment.PaymentHistory;
 import ua.obs.antifraud.domain.payment.PaymentHistoryQuery;
 import ua.obs.antifraud.domain.payment.PaymentHistoryReader;
@@ -30,10 +31,10 @@ class JdbcPaymentHistoryReader implements PaymentHistoryReader {
         var amounts = jdbc.sql("""
                 SELECT count(*), COALESCE(max(amount_minor), 0) FROM (
                     SELECT amount_minor FROM anti_fraud.payment_assessments
-                     WHERE client_id = :client AND currency = :currency AND (decision = 'ALLOW' OR review_outcome = 'RELEASE')
+                     WHERE client_id = :client AND currency IN (:currencies) AND (decision = 'ALLOW' OR review_outcome = 'RELEASE')
                        AND assessed_at > :since
                      ORDER BY assessed_at DESC LIMIT :limit) recent
-                """).param("client", query.client().value()).param("currency", query.currency()).param("since", lookback)
+                """).param("client", query.client().value()).param("currencies", Money.codes(query.currency())).param("since", lookback)
                 .param("limit", HISTORY_SCAN_LIMIT).query((rs, row) -> new long[] {rs.getLong(1), rs.getLong(2)}).single();
         int newBeneficiaries = 0;
         if (!known) {

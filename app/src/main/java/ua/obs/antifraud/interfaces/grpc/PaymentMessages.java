@@ -29,7 +29,7 @@ final class PaymentMessages {
         if (!request.hasRequestedAt()) throw new InvalidValue("payment request time");
         var instruction = new PaymentInstruction(ClientId.parse(request.getClientId()), UserId.parse(request.getUserId()),
                 PaymentId.parse(request.getPaymentId()), request.getPaymentRevision(), request.getContentHash(),
-                ProtoTime.instant(request.getRequestedAt()), new Money(request.getAmountMinor(), request.getCurrency()), request.getPaymentType(),
+                ProtoTime.instant(request.getRequestedAt()), Money.requested(request.getAmountMinor(), request.getCurrency()), request.getPaymentType(),
                 optional(IdentifierKind.ACCOUNT, request.getBeneficiaryAccount()), optional(IdentifierKind.TAX_ID, request.getBeneficiaryTaxId()));
         return new PaymentAssessmentRequest(caller, new IdempotencyKey(request.getIdempotencyKey()), instruction);
     }

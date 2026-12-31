@@ -10,6 +10,13 @@ public record PaymentAssessmentRequest(WorkloadIdentity caller, IdempotencyKey i
         if (caller == null || idempotencyKey == null || instruction == null) throw new InvalidValue("payment assessment request");
     }
 
+    /** The same request in the notation of an earlier assessment, so that a retry across the change of codes is still a retry. */
+    public PaymentAssessmentRequest asRecorded(Money recorded) {
+        var i = instruction;
+        return !recorded.sameAs(i.amount()) ? this : new PaymentAssessmentRequest(caller, idempotencyKey, new PaymentInstruction(i.client(),
+                i.submitter(), i.payment(), i.revision(), i.contentHash(), i.requestedAt(), recorded, i.paymentType(), i.beneficiaryAccount(), i.beneficiaryTaxId()));
+    }
+
     /** The request time is left out: a submit repeated after a lost reply is the same request at a later moment. */
     public RequestFingerprint fingerprint() {
         var i = instruction;

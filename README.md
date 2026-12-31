@@ -1,6 +1,6 @@
 # OBS Anti-fraud Service
 
-Java 25 / Spring Boot 4.0.8 service for login and payment risk decisions. `api` exports the gRPC contracts; `app` runs the PostgreSQL-backed policies behind an mTLS server. It does not read another service's database.
+Java 25 / Spring Boot 4.0.11 service for login and payment risk decisions. `api` exports the gRPC contracts; `app` runs the PostgreSQL-backed policies behind an mTLS server. It does not read another service's database.
 
 | gRPC service | Called by | Purpose |
 | --- | --- | --- |
@@ -41,7 +41,7 @@ A *network* is the IPv4 address itself, or the IPv6 `/64` that contains it: a su
 | Amount anomaly | More than 5× the client's largest payment in that currency, given at least 5 earlier payments | Hold |
 | Beneficiary fan-out | Many first payments to new accounts within 24 h (mule spreading) | Hold at 5, deny at 20 |
 
-Only payments that actually left the bank count as history: allowed ones, and held ones that an analyst released. A *new beneficiary* alone is not a reason to stop a payment. A **hold** is reviewed by an analyst before its 24-hour deadline. If nobody resolves it in time, it **expires as a rejection**, so a hold never turns into a release by itself. The payment service polls `GetPaymentRiskAssessment` and sends the payment only on `CLEARED` or `RELEASED`. See [Payment integration](docs/payment-integration.md).
+Beneficiary and amount history comes from allowed or analyst-released assessments. This history does not confirm bank execution. A *new beneficiary* alone is not a reason to stop a payment. A **hold** is reviewed by an analyst before its 24-hour deadline. If nobody resolves it in time, it **expires as a rejection**, so a hold never turns into a release by itself. The payment service polls `GetPaymentRiskAssessment` for holds. A `CLEARED` or `RELEASED` decision permits queueing. Just before dispatch, `CheckPaymentDispatch` checks the signed content against that assessment and rechecks live blocks and security signals. Each call is audited without creating a second assessment. See [Payment integration](docs/payment-integration.md).
 
 ## Blocks and watchlists
 
@@ -163,7 +163,7 @@ Optional configuration:
 At startup the service logs both policy revisions and their settings, but never blocked networks. Micrometer counters (`antifraud.assessments`, `antifraud.payments`, `antifraud.signals`, `antifraud.payment.signals`, the `*.shadow.*` variants, `antifraud.blocks`, `antifraud.protection.blocks`, `antifraud.reviews`, `antifraud.authentication.outcomes`, `antifraud.security.events`, `antifraud.rejections`) carry no customer, address, account or device data. Operator and automatic actions are logged at INFO with IDs, effect, subject kind and case, never the subject itself.
 
 ```bash
-java -jar app/target/obs-anti-fraud-app-0.1.0-SNAPSHOT.jar
+SPRING_PROFILES_ACTIVE=dev java -jar app/target/obs-anti-fraud-app-0.1.0-SNAPSHOT.jar
 ```
 
 Build the container from the parent `banking` directory:

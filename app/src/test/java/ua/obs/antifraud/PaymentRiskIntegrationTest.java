@@ -158,6 +158,44 @@ class PaymentRiskIntegrationTest extends IntegrationTestSupport {
         assertThat(signals(afterRiskyLogin)).isEqualTo("NEW_BENEFICIARY_AFTER_RISKY_LOGIN:HOLD");
     }
 
+    @Test void olderNumericCodesBelongToTheSameHistoryAndStayUsable() {
+        String client = newUser();
+        String user = newUser();
+        AssessPaymentRiskRequest first = null;
+        PaymentRiskAssessment recorded = null;
+        for (int i = 0; i < 5; i++) {
+            var request = payment(client, user, 100_000, IBANS[0]);
+            recorded = pay(request);
+            first = request;
+        }
+        // As the service stored them while it accepted numeric codes: the fingerprint covers the code it received.
+        var old = first;
+        jdbc.update("UPDATE anti_fraud.payment_assessments SET currency = '980' WHERE client_id = ?::uuid", client);
+        jdbc.update("UPDATE anti_fraud.payment_assessments SET payload_hash = ? WHERE assessment_id = ?::uuid", numericFingerprint(old), recorded.getAssessmentId());
+
+        assertThat(pay(old)).as("a retry that now sends UAH").isEqualTo(recorded);
+        failure(() -> pay(old.toBuilder().setAmountMinor(100_001).build()), Status.Code.ALREADY_EXISTS, "IDEMPOTENCY_CONFLICT");
+        failure(() -> pay(old.toBuilder().setCurrency("USD").build()), Status.Code.ALREADY_EXISTS, "IDEMPOTENCY_CONFLICT");
+        assertThat(payments(paymentChannel).checkPaymentDispatch(ua.obs.antifraud.api.v1.CheckPaymentDispatchRequest.newBuilder().setAssessmentId(recorded.getAssessmentId())
+                .setClientId(client).setPaymentId(old.getPaymentId()).setContentHash(old.getContentHash()).setBeneficiaryAccount(old.getBeneficiaryAccount())
+                .setBeneficiaryTaxId(old.getBeneficiaryTaxId()).build()).getAllowed()).as("an approved payment can still be sent").isTrue();
+
+        var anomaly = pay(payment(client, user, 500_001, IBANS[0]));
+        assertThat(anomaly.getDecision()).isEqualTo(P_HOLD);
+        assertThat(signals(anomaly)).isEqualTo("AMOUNT_ANOMALY:HOLD");
+        assertThat(pay(payment(client, user, 500_001, IBANS[0]).toBuilder().setCurrency("USD").build()).getDecision()).as("another currency has its own history").isEqualTo(P_ALLOW);
+    }
+
+    private static byte[] numericFingerprint(AssessPaymentRiskRequest request) {
+        var instruction = new ua.obs.antifraud.domain.payment.PaymentInstruction(ua.obs.antifraud.domain.payment.ClientId.parse(request.getClientId()),
+                ua.obs.antifraud.domain.attempt.UserId.parse(request.getUserId()), ua.obs.antifraud.domain.payment.PaymentId.parse(request.getPaymentId()), request.getPaymentRevision(),
+                request.getContentHash(), ProtoTime.instant(request.getRequestedAt()), new ua.obs.antifraud.domain.payment.Money(request.getAmountMinor(), "980"), request.getPaymentType(),
+                ua.obs.antifraud.domain.counterparty.CounterpartyIdentifier.parse(ua.obs.antifraud.domain.counterparty.IdentifierKind.ACCOUNT, request.getBeneficiaryAccount(), false),
+                ua.obs.antifraud.domain.counterparty.CounterpartyIdentifier.parse(ua.obs.antifraud.domain.counterparty.IdentifierKind.TAX_ID, request.getBeneficiaryTaxId(), false));
+        return new ua.obs.antifraud.domain.payment.PaymentAssessmentRequest(new ua.obs.antifraud.domain.WorkloadIdentity(PAYMENT),
+                new ua.obs.antifraud.domain.IdempotencyKey(request.getIdempotencyKey()), instruction).fingerprint().digest();
+    }
+
     @Test void blocksOnTheSubmitterOrBeneficiaryApply() {
         String blocked = newUser();
         place(PlaceBlockRequest.newBuilder().setUserId(blocked), BlockEffect.BLOCK_EFFECT_DENY);
@@ -188,7 +226,7 @@ class PaymentRiskIntegrationTest extends IntegrationTestSupport {
         assertThat(pay(fresh.clone().build()).getPaymentRevision()).isEqualTo(2);
         var invalid = request.toBuilder().setIdempotencyKey(newUser()).setPaymentRevision(3);
         for (var bad : List.of(invalid.clone().setRequestedAt(ProtoTime.timestamp(now.get().minusSeconds(61))),
-                invalid.clone().setContentHash("not-a-hash"), invalid.clone().setAmountMinor(0), invalid.clone().setCurrency("hryvnia"),
+                invalid.clone().setContentHash("not-a-hash"), invalid.clone().setAmountMinor(0), invalid.clone().setCurrency("hryvnia"), invalid.clone().setCurrency("980"), invalid.clone().setCurrency("ZZZ"), invalid.clone().setCurrency(""),
                 invalid.clone().setClientId("client-1"), invalid.clone().setBeneficiaryTaxId("12"), invalid.clone().clearRequestedAt()))
             failure(() -> pay(bad.build()), Status.Code.INVALID_ARGUMENT, "INVALID_REQUEST");
         failure(() -> payments(operatorChannel).assessPaymentRisk(invalid.build()), Status.Code.PERMISSION_DENIED, "WORKLOAD_ACCESS_DENIED");

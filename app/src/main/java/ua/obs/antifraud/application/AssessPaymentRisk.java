@@ -72,7 +72,6 @@ public class AssessPaymentRisk {
     }
 
     public PaymentAssessment assess(PaymentAssessmentRequest request) {
-        var fingerprint = request.fingerprint();
         var instruction = request.instruction();
         var account = instruction.beneficiaryAccount() == null ? null : fingerprints.of(instruction.beneficiaryAccount());
         var taxId = instruction.beneficiaryTaxId() == null ? null : fingerprints.of(instruction.beneficiaryTaxId());
@@ -83,7 +82,7 @@ public class AssessPaymentRisk {
                     "payment-revision:" + caller + ":" + instruction.payment() + ":" + instruction.revision(), "client:" + instruction.client()));
             Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
             var previous = payments.findByIdempotencyKey(request.caller(), request.idempotencyKey());
-            if (previous.isPresent()) return new Outcome(previous.get().replay(fingerprint), false);
+            if (previous.isPresent()) return new Outcome(previous.get().replay(request.asRecorded(previous.get().amount()).fingerprint()), false);
             if (payments.existsForRevision(request.caller(), instruction.payment(), instruction.revision())) {
                 throw new PaymentRiskRejected.RevisionAlreadyAssessed();
             }

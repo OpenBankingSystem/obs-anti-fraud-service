@@ -5,14 +5,18 @@ import static org.assertj.core.api.Assertions.*;
 import com.google.protobuf.Timestamp;
 import io.grpc.Status;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.ConnectionCallback;
 import ua.obs.antifraud.api.v1.BlockEffect;
 import ua.obs.antifraud.api.v1.BlockStatus;
 import ua.obs.antifraud.api.v1.LiftBlockRequest;
 import ua.obs.antifraud.api.v1.ListBlocksRequest;
 import ua.obs.antifraud.api.v1.PlaceBlockRequest;
 import ua.obs.antifraud.api.v1.RiskBlock;
+import ua.obs.antifraud.domain.block.Block;
 import ua.obs.antifraud.interfaces.grpc.ProtoTime;
 
 /** Operator blocks placed through RiskControlService, and shadow rules recorded next to real decisions. */
@@ -95,6 +99,33 @@ class RiskControlIntegrationTest extends IntegrationTestSupport {
         failure(() -> control(operatorChannel).liftBlock(LiftBlockRequest.newBuilder().setBlockId(newUser()).setEmployeeId(EMPLOYEE)
                 .setCaseReference("FRAUD-1").build()), Status.Code.NOT_FOUND, "BLOCK_NOT_FOUND");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM anti_fraud.risk_blocks", Integer.class)).isEqualTo(1);
+    }
+
+    /** 90 calendar days are an hour shorter over the spring clock change and an hour longer over the autumn one. */
+    @Test void longestBlockIsTheSameInEveryTimeZoneAndSeason() {
+        control(operatorChannel).placeBlock(place(newUser(), BlockEffect.BLOCK_EFFECT_DENY, Duration.ofHours(1)));
+        for (String zone : List.of("UTC", "Europe/Kyiv", "America/New_York"))
+            for (String placedAt : List.of("2027-01-15T12:00:00Z", "2027-06-01T12:00:00Z", "2027-09-15T12:00:00Z")) {
+                var limit = Instant.parse(placedAt).plus(Block.MAX_DURATION);
+                assertThatCode(() -> storeLifetime(zone, placedAt, limit)).as(zone + " " + placedAt).doesNotThrowAnyException();
+                assertThatThrownBy(() -> storeLifetime(zone, placedAt, limit.plusSeconds(1))).as(zone + " " + placedAt)
+                        .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("risk_blocks_bounded_life");
+            }
+    }
+
+    /** Rewrites the stored lifetime in a session of the given time zone, then rolls back. */
+    private void storeLifetime(String zone, String placedAt, Instant expiresAt) {
+        jdbc.execute((ConnectionCallback<Void>) connection -> {
+            connection.setAutoCommit(false);
+            try (var statement = connection.createStatement()) {
+                statement.execute("SET LOCAL TIME ZONE '" + zone + "'");
+                statement.execute("UPDATE anti_fraud.risk_blocks SET placed_at = '" + placedAt + "', expires_at = '" + expiresAt + "'");
+            } finally {
+                connection.rollback();
+                connection.setAutoCommit(true);
+            }
+            return null;
+        });
     }
 
     @Test void blocksExpireOnTheirOwnAndListingShowsCurrentState() {

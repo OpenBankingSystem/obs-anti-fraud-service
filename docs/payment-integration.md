@@ -9,7 +9,7 @@ A signed payment must not leave the bank before anti-fraud has decided about it.
 Today the payment service moves `AUTHORIZED → QUEUED` in `submit`, then the dispatcher sends `QUEUED` payments to the bank. The risk check belongs inside `submit`, after the content hash check and before the payment is queued. It adds one state:
 
 ```text
-AUTHORIZED ──submit──► assess ─┬─ CLEARED ─────────────► QUEUED ──► bank
+AUTHORIZED ──submit──► assess ─┬─ CLEARED ─────────────► QUEUED ──► CheckPaymentDispatch ──► bank if allowed
                                ├─ PENDING_REVIEW ──────► UNDER_REVIEW ─┬─ RELEASED ─► QUEUED
                                │                                       ├─ REJECTED / EXPIRED ─► REJECTED
                                │                                       └─ customer cancels ─► CANCELLED
@@ -25,10 +25,10 @@ AUTHORIZED ──submit──► assess ─┬─ CLEARED ───────�
    | `client_id`, `user_id` | `actor.clientId()`, `actor.userId()`: the company and the submitting customer |
    | `payment_id`, `payment_revision`, `content_hash` | The payment being sent |
    | `requested_at` | Server time of the submit, at most 60 s old when it arrives. Not part of the idempotency comparison |
-   | `amount_minor`, `currency`, `payment_type` | From `PaymentData`; currency alpha or numeric |
+   | `amount_minor`, `currency`, `payment_type` | From `PaymentData`; **alphabetic ISO 4217 code only**, so that one currency has one history; a numeric code is refused as `INVALID_REQUEST` |
    | `beneficiary_account`, `beneficiary_tax_id` | `beneficiary.account`, `beneficiary.taxId`; omit when absent (own-account transfers) |
 
-2. **Act on `status`, not on `decision`.** `CLEARED` and `RELEASED` are the only statuses that allow sending. Persist `assessment_id` on the payment for `PENDING_REVIEW`.
+2. **Act on `status`, not on `decision`.** `CLEARED` and `RELEASED` are the only statuses that allow sending. Persist `assessment_id` for both direct queueing and `PENDING_REVIEW`, and carry it forward after release.
 3. **Resolve holds with a scheduled job.** Poll `GetPaymentRiskAssessment` for `UNDER_REVIEW` payments, every 30 s for example:
    - `RELEASED`: queue the payment as `submit` would.
    - `REJECTED` or `EXPIRED`: reject with `FRAUD_REVIEW_REJECTED` / `FRAUD_REVIEW_EXPIRED`.
@@ -40,6 +40,14 @@ AUTHORIZED ──submit──► assess ─┬─ CLEARED ───────�
 6. **History, statuses and failure codes** follow the payment service's existing audit (`PaymentHistoryEntity`). Show the customer a neutral message for holds and denials; detection details stay with analysts.
 
 `reason_code` is coarse (`BASELINE_RISK_ACCEPTED`, `PAYMENT_REVIEW_REQUIRED`, `RISK_CONTROL_DENIED`, `PAYMENT_RISK_DENIED`) and may gain values. Analysts see the precise signals in Backoffice.
+
+## Dispatch authorization
+
+Call `CheckPaymentDispatch` with the original assessment ID, client ID, payment ID, signed content hash and the same optional beneficiary account and tax ID as at submission. Only legacy queue entries may omit the assessment ID. The authenticated caller and all binding fields must identify exactly one assessment. Rejected revisions also count in this uniqueness check. A wrong explicit ID has no fallback.
+
+Require a fresh `checked_at`, `allowed=true`, and matching response identifiers and hash. Missing, ambiguous, mismatched or unavailable decisions stop dispatch. Deploy the server before enabling the new caller. Do not cache a response. A send whose outcome is unknown still needs reconciliation with the bank.
+
+The server checks current blocks on the original submitter and beneficiary. A released hold covers only the exact step-up blocks and signals assessed then. For an originally new beneficiary, current enforced security-change and risky-login rules apply to new evidence, including late reports. Amount and fan-out remain submission checks. The dispatch check keeps assessment history unchanged and audits each attempt separately without beneficiary or hash values.
 
 ## Identifier validation in the payment service
 
